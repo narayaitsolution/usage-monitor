@@ -93,10 +93,10 @@ Open **Router API…** (right-click the tray icon; on Linux, the tray menu), ent
 
 The OpenAI API has no usage endpoint for API keys, so this works only with:
 
-- **[kenari.id](https://kenari.id)**: plan quota (5 hours, 7 days, 30 days) and coupon when you have them, and a balance bar.
+- **[kenari.id](https://kenari.id)**: with a subscription, the plan quota bars (5 hours, 7 days, 30 days) and the balance as text; pay as you go, the balance bar only. A coupon gets its own bar.
 - Routers with `/v1/dashboard/billing/subscription` and `/usage` (e.g. One API / New API). Not tested against a real server.
 
-**Balance bar:** spent ÷ (spent + remaining balance), where *spent* is what was paid from the balance in the last 365 days. After a top up, press **↺ Reset balance bar** and confirm: the bar restarts at 0% and spending is counted from that moment.
+**Balance bar (pay as you go):** spent ÷ (spent + remaining balance), where *spent* is what was paid from the balance in the last 365 days. After a top up, press **↺ Reset balance bar** and confirm: the bar restarts at 0% and spending is counted from that moment.
 
 Use an unrestricted key: a key with a model, spending or token limit cannot read the balance and quota.
 

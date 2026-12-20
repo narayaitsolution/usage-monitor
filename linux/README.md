@@ -13,7 +13,7 @@ Icon tray Linux (AppIndicator / StatusNotifierItem) untuk memantau usage **Claud
 
 ## Router API (OpenAI compatible)
 
-Menu **Router API…** → isi Base URL (mis. `https://kenari.id/v1`) dan API Key → **Tes koneksi** → **Simpan**. Untuk kenari.id tampil kuota paket dan bar saldo; setelah top up pilih **↺ Reset bar saldo** (ada konfirmasi). Key disimpan di `~/.config/usagemonitor/router.json` (mode 600). Detail: [README utama](../README.md#router-api-openai-compatible).
+Menu **Router API…** → isi Base URL (mis. `https://kenari.id/v1`) dan API Key → **Tes koneksi** → **Simpan**. Untuk kenari.id paket langganan menampilkan bar kuota paket (saldo sebagai teks), PAYG hanya bar saldo; setelah top up pilih **↺ Reset bar saldo** (ada konfirmasi). Key disimpan di `~/.config/usagemonitor/router.json` (mode 600). Detail: [README utama](../README.md#router-api-openai-compatible).
 
 ## Persyaratan
 

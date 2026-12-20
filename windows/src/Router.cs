@@ -129,6 +129,8 @@ namespace UsageMonitor
                     AddKenariWindow(s, Json.Obj(windows, "five_hour"), L.T("5 jam", "5 hours"));
                     AddKenariWindow(s, Json.Obj(windows, "week"), L.T("7 hari", "7 days"));
                     AddKenariWindow(s, Json.Obj(windows, "month"), L.T("30 hari", "30 days"));
+                    // Subscription (the plan has quota windows) shows those only; pay as you go shows the balance bar
+                    bool subscribed = s.MoreRows.Count > 0;
                     var coupon = Json.Obj(q, "coupon");
                     double? left = Json.Num(coupon, "remaining_rp"), used = Json.Num(coupon, "used_rp");
                     if (coupon != null && left.HasValue && used.HasValue && left.Value + used.Value > 0)
@@ -139,9 +141,14 @@ namespace UsageMonitor
                         s.MoreRows.Add(w);
                     }
 
-                    object b = Json.Parse(Http.Get(baseUrl + "/v1/account/balance", h));
+                    long serverAhead;
+                    object b = Json.Parse(Http.Get(baseUrl + "/v1/account/balance", h, out serverAhead));
                     double? available = Json.Num(b, "available_micro_idr");
-                    if (available.HasValue) AddKenariBalance(s, baseUrl, h, available.Value / 1e6);
+                    if (available.HasValue)
+                    {
+                        if (subscribed) s.Infos.Add(L.T("Saldo: ", "Balance: ") + Rupiah(available.Value / 1e6));
+                        else AddKenariBalance(s, baseUrl, h, available.Value / 1e6, serverAhead);
+                    }
                 }
                 catch (HttpException ex)
                 {
@@ -168,12 +175,14 @@ namespace UsageMonitor
 
         /// Balance bar: 100% = what is left + what was already paid from the balance.
         /// The API only reports what is left, so the spending comes from the usage history (366 days at most).
-        static void AddKenariBalance(ProviderStatus s, string baseUrl, Dictionary<string, string> h, double left)
+        static void AddKenariBalance(ProviderStatus s, string baseUrl, Dictionary<string, string> h, double left, long serverAhead)
         {
-            long end = RouterConfig.Now, yearAgo = end - 365 * 86400;
-            long reset = RouterConfig.ResetAt;
-            bool sinceReset = reset > yearAgo && reset <= end;
-            object root = Json.Parse(Http.Get(baseUrl + "/v1/usage?start=" + (sinceReset ? reset : yearAgo) + "&end=" + end, h));
+            long now = RouterConfig.Now, reset = RouterConfig.ResetAt;
+            bool sinceReset = reset > now - 365 * 86400 && reset <= now;
+            // The server rejects a start after its own "now" (HTTP 400), even by a second: use its clock
+            long end = now + serverAhead;
+            long start = sinceReset ? Math.Min(reset + serverAhead, end) : end - 365 * 86400;
+            object root = Json.Parse(Http.Get(baseUrl + "/v1/usage?start=" + start + "&end=" + end, h));
             double used = (Json.Num(Json.Obj(root, "total"), "cost_micro_idr") ?? 0) / 1e6;
             if (used + left > 0)
             {

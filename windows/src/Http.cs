@@ -27,13 +27,28 @@ namespace UsageMonitor
             return Send("GET", url, headers, null);
         }
 
+        /// GET that also reports how far the server clock is ahead of this computer (seconds, from the Date header).
+        public static string Get(string url, Dictionary<string, string> headers, out long serverAhead)
+        {
+            long ahead = 0;
+            string body = Send("GET", url, headers, null, date =>
+            {
+                DateTimeOffset t;
+                if (DateTimeOffset.TryParse(date, System.Globalization.CultureInfo.InvariantCulture,
+                                            System.Globalization.DateTimeStyles.AssumeUniversal, out t))
+                    ahead = (long)Math.Round((t.UtcDateTime - DateTime.UtcNow).TotalSeconds);
+            });
+            serverAhead = ahead;
+            return body;
+        }
+
         /// POST with a JSON body.
         public static string Post(string url, Dictionary<string, string> headers, string json)
         {
             return Send("POST", url, headers, json);
         }
 
-        static string Send(string method, string url, Dictionary<string, string> headers, string json)
+        static string Send(string method, string url, Dictionary<string, string> headers, string json, Action<string> onDate = null)
         {
             var req = (HttpWebRequest)WebRequest.Create(url);
             req.Method = method;
@@ -58,7 +73,10 @@ namespace UsageMonitor
                 }
                 using (var resp = (HttpWebResponse)req.GetResponse())
                 using (var sr = new StreamReader(resp.GetResponseStream()))
+                {
+                    if (onDate != null) onDate(resp.Headers["Date"]);
                     return sr.ReadToEnd();
+                }
             }
             catch (WebException ex)
             {

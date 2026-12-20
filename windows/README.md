@@ -15,7 +15,7 @@ Aplikasi system tray Windows untuk memantau batas usage **Claude** (login via `c
 
 ## Router API (OpenAI compatible)
 
-Klik kanan icon → **Router API…** → isi Base URL (mis. `https://kenari.id/v1`) dan API Key → **Tes koneksi** → **Simpan**. Untuk kenari.id tampil kuota paket dan bar saldo; setelah top up klik **↺ Reset bar saldo** (ada konfirmasi). Detail: [README utama](../README.md#router-api-openai-compatible).
+Klik kanan icon → **Router API…** → isi Base URL (mis. `https://kenari.id/v1`) dan API Key → **Tes koneksi** → **Simpan**. Untuk kenari.id paket langganan menampilkan bar kuota paket (saldo sebagai teks), PAYG hanya bar saldo; setelah top up klik **↺ Reset bar saldo** (ada konfirmasi). Detail: [README utama](../README.md#router-api-openai-compatible).
 
 ## Persyaratan
 

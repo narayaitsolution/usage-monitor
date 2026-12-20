@@ -20,6 +20,7 @@ import urllib.parse
 import urllib.request
 import zlib
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 
 HOME = os.path.expanduser("~")
 REFRESH_SECONDS = 5 * 60
@@ -648,11 +649,14 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None  # never carry the API key to another address
 
 
-def router_get(url, key):
+def router_get(url, key, clock=None):
+    """clock, if given, receives "ahead": seconds the server clock is ahead of this computer."""
     req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": USER_AGENT,
                                                "Authorization": "Bearer " + key})
     try:
         with urllib.request.build_opener(_NoRedirect).open(req, timeout=20) as r:
+            if clock is not None and r.headers.get("Date"):
+                clock["ahead"] = int(round(parsedate_to_datetime(r.headers["Date"]).timestamp() - time.time()))
             return json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         raise HttpError(e.code, e.reason)
@@ -665,14 +669,16 @@ def rupiah(v):
     return "Rp " + (s.replace(",", ".") if is_id() else s)
 
 
-def add_kenari_balance(s, base, key, left):
+def add_kenari_balance(s, base, key, left, server_ahead=0):
     """Balance bar: 100% = what is left + what was already paid from the balance.
     The API only reports what is left, so the spending comes from the usage history (366 days at most)."""
-    end = int(time.time())
-    year_ago = end - 365 * 86400
+    now = int(time.time())
     reset = int(num(load_router().get("reset_at")) or 0)
-    since_reset = year_ago < reset <= end
-    root = router_get("%s/v1/usage?start=%d&end=%d" % (base, reset if since_reset else year_ago, end), key)
+    since_reset = now - 365 * 86400 < reset <= now
+    # the server rejects a start after its own "now" (HTTP 400), even by a second: use its clock
+    end = now + server_ahead
+    start = min(reset + server_ahead, end) if since_reset else end - 365 * 86400
+    root = router_get("%s/v1/usage?start=%d&end=%d" % (base, start, end), key)
     used = (num((root.get("total") or {}).get("cost_micro_idr")) or 0) / 1e6
     if used + left > 0:
         w = UsageWindow(T("Saldo", "Balance"))
@@ -703,6 +709,8 @@ def fill_kenari(s, base, key):
                 w.percent = None if frac is None else frac * 100
                 w.reset_at = parse_iso(o.get("resets_at"))
                 s.more_rows.append(w)
+        # subscription (the plan has quota windows) shows those only; pay as you go shows the balance bar
+        subscribed = bool(s.more_rows)
         coupon = q.get("coupon") or {}
         left, used = num(coupon.get("remaining_rp")), num(coupon.get("used_rp"))
         if left is not None and used is not None and left + used > 0:
@@ -710,9 +718,13 @@ def fill_kenari(s, base, key):
             w.percent = 100 * used / (used + left)
             w.reset_at = parse_iso(coupon.get("expires_at"))
             s.more_rows.append(w)
-        available = num(router_get(base + "/v1/account/balance", key).get("available_micro_idr"))
+        clock = {}
+        available = num(router_get(base + "/v1/account/balance", key, clock).get("available_micro_idr"))
         if available is not None:
-            add_kenari_balance(s, base, key, available / 1e6)
+            if subscribed:
+                s.infos.append(T("Saldo: ", "Balance: ") + rupiah(available / 1e6))
+            else:
+                add_kenari_balance(s, base, key, available / 1e6, clock.get("ahead", 0))
     except HttpError as e:
         if e.code != 403:
             raise

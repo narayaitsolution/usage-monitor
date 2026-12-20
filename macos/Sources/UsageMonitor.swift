@@ -551,7 +551,8 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
     }
 }
 
-func routerGet(_ url: String, _ key: String) async throws -> [String: Any] {
+/// onDate, if given, receives the server's Date header.
+func routerGet(_ url: String, _ key: String, onDate: ((String) -> Void)? = nil) async throws -> [String: Any] {
     guard let u = URL(string: url) else { throw FetchError.message("URL") }
     var req = URLRequest(url: u)
     req.timeoutInterval = 20
@@ -561,6 +562,7 @@ func routerGet(_ url: String, _ key: String) async throws -> [String: Any] {
     let (data, resp) = try await URLSession.shared.data(for: req, delegate: NoRedirect())
     let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
     guard code == 200 else { throw FetchError.http(code, String(data: data.prefix(120), encoding: .utf8) ?? "") }
+    if let date = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "Date") { onDate?(date) }
     guard let obj = parseJSON(data) else { throw FetchError.message(unsupportedRouter()) }
     return obj
 }
@@ -577,13 +579,24 @@ func rupiah(_ v: Double) -> String {
     return "Rp " + (f.string(from: NSNumber(value: v)) ?? "\(Int(v))")
 }
 
+/// Seconds the server clock is ahead of this Mac, from an HTTP Date header.
+func secondsAhead(_ date: String) -> Int {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+    guard let server = f.date(from: date) else { return 0 }
+    return Int(server.timeIntervalSinceNow.rounded())
+}
+
 /// Balance bar: 100% = what is left + what was already paid from the balance.
 /// The API only reports what is left, so the spending comes from the usage history (366 days at most).
-func addKenariBalance(_ s: inout ProviderStatus, _ base: String, _ key: String, _ left: Double) async throws {
-    let end = Int(Date().timeIntervalSince1970), yearAgo = end - 365 * 86400
-    let reset = RouterConfig.resetAt
-    let sinceReset = reset > yearAgo && reset <= end
-    let root = try await routerGet("\(base)/v1/usage?start=\(sinceReset ? reset : yearAgo)&end=\(end)", key)
+func addKenariBalance(_ s: inout ProviderStatus, _ base: String, _ key: String, _ left: Double, _ serverAhead: Int) async throws {
+    let now = Int(Date().timeIntervalSince1970), reset = RouterConfig.resetAt
+    let sinceReset = reset > now - 365 * 86400 && reset <= now
+    // the server rejects a start after its own "now" (HTTP 400), even by a second: use its clock
+    let end = now + serverAhead
+    let start = sinceReset ? min(reset + serverAhead, end) : end - 365 * 86400
+    let root = try await routerGet("\(base)/v1/usage?start=\(start)&end=\(end)", key)
     let used = (num((root["total"] as? [String: Any])?["cost_micro_idr"]) ?? 0) / 1e6
     if used + left > 0 {
         s.moreRows.append(UsageWindow(label: T("Saldo", "Balance"), percent: 100 * used / (used + left)))
@@ -612,14 +625,21 @@ func fillKenari(_ s: inout ProviderStatus, _ base: String, _ key: String) async 
             s.moreRows.append(UsageWindow(label: label, percent: num(o["used_frac"]).map { $0 * 100 },
                                           resetAt: (o["resets_at"] as? String).flatMap(parseISODate)))
         }
+        // subscription (the plan has quota windows) shows those only; pay as you go shows the balance bar
+        let subscribed = !s.moreRows.isEmpty
         if let c = q["coupon"] as? [String: Any], let left = num(c["remaining_rp"]), let used = num(c["used_rp"]),
            left + used > 0 {
             s.moreRows.append(UsageWindow(label: T("Kupon", "Coupon"), percent: 100 * used / (used + left),
                                           resetAt: (c["expires_at"] as? String).flatMap(parseISODate)))
         }
-        let b = try await routerGet(base + "/v1/account/balance", key)
+        var ahead = 0
+        let b = try await routerGet(base + "/v1/account/balance", key) { ahead = secondsAhead($0) }
         if let available = num(b["available_micro_idr"]) {
-            try await addKenariBalance(&s, base, key, available / 1e6)
+            if subscribed {
+                s.infos.append(T("Saldo: ", "Balance: ") + rupiah(available / 1e6))
+            } else {
+                try await addKenariBalance(&s, base, key, available / 1e6, ahead)
+            }
         }
     } catch FetchError.http(let code, let body) {
         if code != 403 { throw FetchError.http(code, body) }
