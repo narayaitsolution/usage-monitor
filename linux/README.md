@@ -11,6 +11,10 @@ Icon tray Linux (AppIndicator / StatusNotifierItem) untuk memantau usage **Claud
 
 > Di Linux, klik icon tray standar (AppIndicator) selalu membuka **menu**, bukan jendela popup. Karena itu usage ditampilkan sebagai isi menu.
 
+## Router API (OpenAI compatible)
+
+Menu **Router API…** → isi Base URL (mis. `https://kenari.id/v1`) dan API Key → **Tes koneksi** → **Simpan**. Untuk kenari.id tampil kuota paket dan bar saldo; setelah top up pilih **↺ Reset bar saldo** (ada konfirmasi). Key disimpan di `~/.config/usagemonitor/router.json` (mode 600). Detail: [README utama](../README.md#router-api-openai-compatible).
+
 ## Persyaratan
 
 Python 3.8+, PyGObject (GTK 3), dan AyatanaAppIndicator3 (atau AppIndicator3).

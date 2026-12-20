@@ -3,6 +3,7 @@
 import Cocoa
 import SwiftUI
 import UserNotifications
+import Security
 
 // MARK: - Model
 
@@ -30,6 +31,8 @@ struct ProviderStatus {
         return v.isEmpty ? [nil] : Array(v)
     }
     var keepPrevious = false  // soft error (expired token): keep showing the last good data
+    var canReset = false      // router balance bar: offer the reset button
+    var isRouter = false
     var rateLimited = false   // server answered HTTP 429
     var note: String?         // shown under the rows, e.g. when displaying older data
     var fetchedAt: Date?
@@ -464,6 +467,312 @@ func fetchAntigravity() async -> ProviderStatus {
     return s
 }
 
+// MARK: - Router API (OpenAI compatible)
+
+// The OpenAI API has no usage endpoint for API keys, so the adapter is chosen by router:
+// kenari.id (account quota, balance, usage) or the old /v1/dashboard/billing endpoints (One API / New API).
+
+let routerAccent = Color(red: 234 / 255, green: 179 / 255, blue: 8 / 255)
+
+/// Base URL in UserDefaults, API key in the login Keychain.
+enum RouterConfig {
+    static let urlKey = "routerURL", resetKey = "routerResetAt"
+
+    static var baseURL: String { UserDefaults.standard.string(forKey: urlKey) ?? "" }
+
+    static var keychainQuery: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: "com.usagemonitor.app.router",
+         kSecAttrAccount as String: "api-key"]
+    }
+
+    static var apiKey: String {
+        var q = keychainQuery
+        q[kSecReturnData as String] = true
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return "" }
+        return String(data: d, encoding: .utf8) ?? ""
+    }
+
+    static var configured: Bool { !baseURL.isEmpty && !apiKey.isEmpty }
+
+    /// When the user last reset the balance bar (Unix seconds); 0 = never.
+    static var resetAt: Int { UserDefaults.standard.integer(forKey: resetKey) }
+
+    /// Start the balance bar again from 0%, e.g. after a top up.
+    static func resetBalanceBar() { UserDefaults.standard.set(Int(Date().timeIntervalSince1970), forKey: resetKey) }
+
+    /// False when the Keychain refused the key.
+    static func save(_ url: String, _ key: String) -> Bool {
+        if url != baseURL || key != apiKey { UserDefaults.standard.removeObject(forKey: resetKey) }
+        SecItemDelete(keychainQuery as CFDictionary)
+        var q = keychainQuery
+        q[kSecValueData as String] = Data(key.utf8)
+        guard SecItemAdd(q as CFDictionary, nil) == errSecSuccess else { return false }
+        UserDefaults.standard.set(url, forKey: urlKey)
+        return true
+    }
+
+    static func clear() {
+        SecItemDelete(keychainQuery as CFDictionary)
+        UserDefaults.standard.removeObject(forKey: urlKey)
+        UserDefaults.standard.removeObject(forKey: resetKey)
+    }
+
+    /// "https://kenari.id/v1/" -> "https://kenari.id". nil when not usable.
+    /// Plain http is only accepted for this computer, so the key never crosses a network unencrypted.
+    static func normalize(_ url: String) -> String? {
+        var s = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        while s.hasSuffix("/") { s.removeLast() }
+        guard let c = URLComponents(string: s), let host = c.host, !host.isEmpty, c.user == nil,
+              c.query == nil, c.fragment == nil,
+              c.scheme == "https" || (c.scheme == "http" && ["localhost", "127.0.0.1", "::1"].contains(host))
+        else { return nil }
+        return s.lowercased().hasSuffix("/v1") ? String(s.dropLast(3)) : s
+    }
+
+    static func isKenari(_ url: String) -> Bool {
+        let host = URLComponents(string: url)?.host ?? ""
+        return host == "kenari.id" || host.hasSuffix(".kenari.id")
+    }
+
+    /// Card title: "Kenari", otherwise the host name of the router.
+    static var title: String {
+        guard let host = URLComponents(string: baseURL)?.host else { return "Router API" }
+        return isKenari(baseURL) ? "Kenari" : host
+    }
+}
+
+/// Never carry the API key to another address.
+final class NoRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+func routerGet(_ url: String, _ key: String) async throws -> [String: Any] {
+    guard let u = URL(string: url) else { throw FetchError.message("URL") }
+    var req = URLRequest(url: u)
+    req.timeoutInterval = 20
+    req.setValue("application/json", forHTTPHeaderField: "Accept")
+    req.setValue(AppInfo.userAgent, forHTTPHeaderField: "User-Agent")
+    req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+    let (data, resp) = try await URLSession.shared.data(for: req, delegate: NoRedirect())
+    let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+    guard code == 200 else { throw FetchError.http(code, String(data: data.prefix(120), encoding: .utf8) ?? "") }
+    guard let obj = parseJSON(data) else { throw FetchError.message(unsupportedRouter()) }
+    return obj
+}
+
+func unsupportedRouter() -> String {
+    T("Router ini tidak menyediakan cek usage yang dikenali.", "This router has no usage endpoint that is supported.")
+}
+
+func rupiah(_ v: Double) -> String {
+    let f = NumberFormatter()
+    f.locale = Lang.locale
+    f.numberStyle = .decimal
+    f.maximumFractionDigits = 0
+    return "Rp " + (f.string(from: NSNumber(value: v)) ?? "\(Int(v))")
+}
+
+/// Balance bar: 100% = what is left + what was already paid from the balance.
+/// The API only reports what is left, so the spending comes from the usage history (366 days at most).
+func addKenariBalance(_ s: inout ProviderStatus, _ base: String, _ key: String, _ left: Double) async throws {
+    let end = Int(Date().timeIntervalSince1970), yearAgo = end - 365 * 86400
+    let reset = RouterConfig.resetAt
+    let sinceReset = reset > yearAgo && reset <= end
+    let root = try await routerGet("\(base)/v1/usage?start=\(sinceReset ? reset : yearAgo)&end=\(end)", key)
+    let used = (num((root["total"] as? [String: Any])?["cost_micro_idr"]) ?? 0) / 1e6
+    if used + left > 0 {
+        s.moreRows.append(UsageWindow(label: T("Saldo", "Balance"), percent: 100 * used / (used + left)))
+    }
+    s.infos.append(T("Terpakai ", "Used ") + rupiah(used) + T(" dari ", " of ") + rupiah(used + left)
+                   + T(" · sisa ", " · left ") + rupiah(left))
+    if sinceReset {
+        let f = DateFormatter()
+        f.locale = Lang.locale
+        f.dateFormat = Lang.isID ? "d MMM HH:mm" : "MMM d HH:mm"
+        s.infos.append(T("Dihitung sejak reset ", "Counted since reset on ")
+                       + f.string(from: Date(timeIntervalSince1970: TimeInterval(reset))))
+    }
+    s.canReset = true
+}
+
+func fillKenari(_ s: inout ProviderStatus, _ base: String, _ key: String) async throws {
+    do {
+        let q = try await routerGet(base + "/v1/account/quota", key)
+        let plan = q["plan"] as? [String: Any]
+        s.plan = plan?["name"] as? String
+        let windows = plan?["windows"] as? [String: Any]
+        let names = [("five_hour", T("5 jam", "5 hours")), ("week", T("7 hari", "7 days")), ("month", T("30 hari", "30 days"))]
+        for (name, label) in names {
+            guard let o = windows?[name] as? [String: Any] else { continue }
+            s.moreRows.append(UsageWindow(label: label, percent: num(o["used_frac"]).map { $0 * 100 },
+                                          resetAt: (o["resets_at"] as? String).flatMap(parseISODate)))
+        }
+        if let c = q["coupon"] as? [String: Any], let left = num(c["remaining_rp"]), let used = num(c["used_rp"]),
+           left + used > 0 {
+            s.moreRows.append(UsageWindow(label: T("Kupon", "Coupon"), percent: 100 * used / (used + left),
+                                          resetAt: (c["expires_at"] as? String).flatMap(parseISODate)))
+        }
+        let b = try await routerGet(base + "/v1/account/balance", key)
+        if let available = num(b["available_micro_idr"]) {
+            try await addKenariBalance(&s, base, key, available / 1e6)
+        }
+    } catch FetchError.http(let code, let body) {
+        if code != 403 { throw FetchError.http(code, body) }
+        // restricted and shared keys get 403 on quota and balance
+        s.infos.append(T("Key dibatasi: saldo & kuota tidak tersedia", "Restricted key: no balance or quota"))
+    }
+}
+
+/// Routers that copy OpenAI's old billing endpoints (e.g. One API / New API).
+func fillBilling(_ s: inout ProviderStatus, _ base: String, _ key: String) async throws {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.timeZone = TimeZone(identifier: "UTC")
+    f.dateFormat = "yyyy-MM-dd"
+    let start = f.string(from: Date(timeIntervalSinceNow: -99 * 86400))
+    let end = f.string(from: Date(timeIntervalSinceNow: 86400))
+    let sub = try await routerGet(base + "/v1/dashboard/billing/subscription", key)
+    let usage = try await routerGet("\(base)/v1/dashboard/billing/usage?start_date=\(start)&end_date=\(end)", key)
+    guard let cents = num(usage["total_usage"]) else { throw FetchError.message(unsupportedRouter()) }
+    let used = cents / 100
+    let dollar = { (v: Double) -> String in "$" + String(format: "%.2f", v) }
+    if let limit = num(sub["hard_limit_usd"]), limit > 0, limit < 100_000_000 { // 100000000 = unlimited key
+        s.moreRows.append(UsageWindow(label: T("Kuota", "Quota"), percent: 100 * used / limit))
+        s.infos.append(T("Terpakai ", "Used ") + dollar(used) + T(" dari ", " of ") + dollar(limit))
+    } else {
+        s.infos.append(T("Terpakai ", "Used ") + dollar(used) + T(" · tanpa batas", " · no limit"))
+    }
+}
+
+func fetchRouter(url: String? = nil, key: String? = nil) async -> ProviderStatus {
+    var s = ProviderStatus(name: RouterConfig.title)
+    s.fixedRows = false
+    s.isRouter = true
+    let base = url ?? RouterConfig.baseURL, apiKey = key ?? RouterConfig.apiKey
+    if base.isEmpty || apiKey.isEmpty {
+        s.error = T("Belum diatur. Buka menu Router API…", "Not set up. Open the Router API… menu.")
+        return s
+    }
+    let kenari = RouterConfig.isKenari(base)
+    do {
+        if kenari { try await fillKenari(&s, base, apiKey) } else { try await fillBilling(&s, base, apiKey) }
+    } catch FetchError.http(let code, let body) {
+        s.rateLimited = code == 429
+        if code == 429 {
+            s.error = T("Dibatasi server (429). Dicoba lagi otomatis.", "Rate limited by the server (429). Retrying automatically.")
+        } else if code == 401 || code == 403 {
+            s.error = T("API Key ditolak (\(code)).", "API key rejected (\(code)).")
+        } else if code == 404 && !kenari {
+            s.error = unsupportedRouter()
+        } else {
+            s.error = "HTTP \(code): \(body)"
+        }
+    } catch FetchError.message(let m) {
+        s.error = m
+    } catch {
+        s.error = T("Koneksi gagal: ", "Connection failed: ") + error.localizedDescription
+    }
+    return s
+}
+
+/// Window for the router's Base URL and API key.
+struct RouterView: View {
+    var onChanged: @MainActor () -> Void
+    var onClose: @MainActor () -> Void
+    @State private var url = RouterConfig.baseURL.isEmpty ? "https://kenari.id/v1" : RouterConfig.baseURL + "/v1"
+    @State private var key = ""
+    @State private var status = ""
+    @State private var testing = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(T("Router OpenAI compatible", "OpenAI-compatible router")).font(.system(size: 17, weight: .semibold))
+            Text("Base URL").font(.system(size: 13, weight: .semibold))
+            TextField("https://kenari.id/v1", text: $url)
+            Text("API Key").font(.system(size: 13, weight: .semibold))
+            SecureField("", text: $key)
+            Text(RouterConfig.configured
+                    ? T("Key sudah tersimpan. Kosongkan jika tidak ingin mengganti.", "A key is saved. Leave empty to keep it.")
+                    : T("Key disimpan di Keychain.", "The key is stored in the Keychain."))
+                .font(.system(size: 11)).foregroundColor(.secondary)
+            Text(T("Cek usage didukung untuk kenari.id dan router dengan endpoint /v1/dashboard/billing.",
+                   "Usage is supported for kenari.id and routers with /v1/dashboard/billing endpoints."))
+                .font(.system(size: 11)).foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(status).font(.system(size: 11))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minHeight: 44, alignment: .topLeading)
+            HStack {
+                Button(T("Tutup", "Close")) { onClose() }
+                Button(T("Hapus", "Remove")) { RouterConfig.clear(); onChanged(); onClose() }
+                    .disabled(RouterConfig.baseURL.isEmpty)
+                Spacer()
+                Button(T("Tes koneksi", "Test")) { test() }.disabled(testing)
+                Button(T("Simpan", "Save")) { save() }.keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(16)
+        .frame(width: 400)
+    }
+
+    /// Validated input. The saved key is only reused for the same server, never sent to a new one.
+    func read() -> (String, String)? {
+        guard let u = RouterConfig.normalize(url) else {
+            status = T("Base URL harus diawali https://", "The Base URL must start with https://")
+            return nil
+        }
+        var k = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        if k.isEmpty && u == RouterConfig.baseURL { k = RouterConfig.apiKey }
+        if k.isEmpty || !k.unicodeScalars.allSatisfy({ $0.value > 32 && $0.value <= 126 }) {
+            status = T("Isi API Key yang valid.", "Enter a valid API key.")
+            return nil
+        }
+        return (u, k)
+    }
+
+    func save() {
+        guard let (u, k) = read() else { return }
+        guard RouterConfig.save(u, k) else {
+            status = T("Key gagal disimpan di Keychain.", "Could not save the key in the Keychain.")
+            return
+        }
+        onChanged()
+        onClose()
+    }
+
+    func test() {
+        guard let (u, k) = read() else { return }
+        testing = true
+        status = T("Menghubungi router…", "Contacting the router…")
+        Task { @MainActor in
+            let r = await fetchRouter(url: u, key: k)
+            testing = false
+            if let e = r.error { status = e; return }
+            let lines = r.rows.map { "\($0.label): \(pctText($0.percent))" } + r.infos
+            status = "✓ " + lines.prefix(3).joined(separator: "\n")
+        }
+    }
+}
+
+/// A menu bar app has no menu bar of its own; without an Edit menu, ⌘V doesn't paste into text fields.
+@MainActor
+func installEditMenu() {
+    if NSApp.mainMenu != nil { return }
+    let main = NSMenu(), item = NSMenuItem(), edit = NSMenu(title: "Edit")
+    edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+    edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+    edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+    edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+    item.submenu = edit
+    main.addItem(item)
+    NSApp.mainMenu = main
+}
+
 // MARK: - Formatting
 
 /// Same rule for 5h/7d, Claude/ChatGPT: <50 green, 50-75 orange, >75 red.
@@ -536,7 +845,7 @@ enum LoginItem {
 
 struct ProviderDef: Identifiable, Equatable {
     let id: String
-    let title: String
+    var title: String
     let menuTitle: String
     let accent: Color
     let fetch: () async -> ProviderStatus
@@ -564,7 +873,7 @@ func codexHomeDir() -> URL {
     return homeDir.appendingPathComponent(".codex")
 }
 
-let allProviders: [ProviderDef] = [
+var allProviders: [ProviderDef] = [
     ProviderDef(id: "claude", title: "Claude", menuTitle: "Claude (claude-cli)", accent: claudeAccent,
                 fetch: { await fetchClaude() },
                 installed: { dirExists(claudeConfigDir()) || commandExists("claude") }),
@@ -574,6 +883,9 @@ let allProviders: [ProviderDef] = [
     ProviderDef(id: "antigravity", title: "Antigravity", menuTitle: "Antigravity (agy)", accent: agyAccent,
                 fetch: { await fetchAntigravity() },
                 installed: { dirExists(homeDir.appendingPathComponent(".gemini/antigravity-cli")) || commandExists("agy") }),
+    ProviderDef(id: "router", title: RouterConfig.title, menuTitle: "Router (API key)", accent: routerAccent,
+                fetch: { await fetchRouter() },
+                installed: { RouterConfig.configured }),
 ]
 
 /// Providers whose CLI is installed. If none is detected, all are offered so the "belum login" hints show.
@@ -611,6 +923,34 @@ final class Store: ObservableObject {
             onUpdate?()
             if shown.contains(where: { data[$0.id] == nil }) { refresh() }
         }
+    }
+
+    /// Router saved or removed: forget the old data and back-off, then fetch again.
+    func routerChanged() {
+        if let i = allProviders.firstIndex(where: { $0.id == "router" }) { allProviders[i].title = RouterConfig.title }
+        data["router"] = nil
+        nextAllowed["router"] = nil
+        backoffMin["router"] = nil
+        hidden.remove("router")
+        UserDefaults.standard.set(Array(hidden), forKey: "hiddenProviders")
+        installed = installedProviders()
+        onUpdate?()
+        refresh()
+    }
+
+    func resetBalanceBar() {
+        let alert = NSAlert()
+        alert.messageText = T("Reset bar saldo ke 0%?", "Reset the balance bar to 0%?")
+        alert.informativeText = T("Pemakaian dihitung mulai sekarang. Lakukan ini setelah top up.",
+                                  "Spending is counted from now on. Do this after a top up.")
+        alert.addButton(withTitle: T("Batal", "Cancel"))
+        alert.addButton(withTitle: "Reset")
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
+        RouterConfig.resetBalanceBar()
+        data["router"] = nil
+        onUpdate?()
+        refresh()
     }
 
     func toggle(_ p: ProviderDef) {
@@ -746,6 +1086,7 @@ struct ProviderCard: View {
     let status: ProviderStatus?
     let busy: Bool
     let now: Date
+    var onReset: @MainActor () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -775,6 +1116,10 @@ struct ProviderCard: View {
                     }
                     ForEach(s.infos, id: \.self) { info in
                         Text(info).font(.system(size: 10.5)).foregroundColor(.secondary)
+                    }
+                    if s.canReset {
+                        Button(T("↺ Reset bar saldo", "↺ Reset balance bar")) { onReset() }
+                            .font(.system(size: 11))
                     }
                     if let note = s.note {
                         Text("⚠ " + note).font(.system(size: 11)).foregroundColor(.orange)
@@ -833,7 +1178,8 @@ struct PopupView: View {
                 .help(T("Pengaturan", "Settings"))
             }
             ForEach(store.shown) { p in
-                ProviderCard(title: p.title, accent: p.accent, status: store.data[p.id], busy: store.busy, now: store.now)
+                ProviderCard(title: p.title, accent: p.accent, status: store.data[p.id], busy: store.busy, now: store.now,
+                             onReset: { store.resetBalanceBar() })
             }
             Text(footer).font(.system(size: 11)).foregroundColor(.secondary)
             Divider()
@@ -892,6 +1238,10 @@ func makeIcon(_ statuses: [ProviderStatus?]) -> NSImage {
 func tipLine(_ title: String, _ p: ProviderStatus?) -> String {
     guard let p = p else { return title + T(": memuat…", ": loading…") }
     if p.error != nil { return "\(title): error" }
+    if p.isRouter {
+        let v = p.rows.prefix(2).map { pctText($0.percent) }
+        return v.isEmpty ? "\(title): OK" : "\(title) " + v.joined(separator: " | ")
+    }
     if !p.fixedRows {
         let r = p.rows
         if r.isEmpty { return "\(title) -" }
@@ -905,7 +1255,7 @@ func tipLine(_ title: String, _ p: ProviderStatus?) -> String {
 enum AppInfo {
     static let name = "Usage Monitor"
     /// Major.Minor: Major naik untuk fitur baru, Minor untuk perubahan pada fitur yang ada.
-    static let version = "3.3"
+    static let version = "4.0"
     static let repo = "narayaitsolution/usage-monitor"
     static let repoURL = "https://github.com/\(repo)"
     static let userAgent = "UsageMonitor/\(version)"
@@ -1472,6 +1822,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var updateWindow: NSWindow?
     var updateModel: UpdateModel?
     var donorsWindow: NSWindow?
+    var routerWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -1562,6 +1913,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let w = donorsWindow { present(w) }
     }
 
+    func showRouter() {
+        if popover.isShown { popover.performClose(nil) }
+        installEditMenu()
+        // a fresh window each time it was closed, so the fields show the saved settings
+        if routerWindow?.isVisible != true {
+            routerWindow = makeWindow("Router API", RouterView(onChanged: { [weak self] in self?.store.routerChanged() },
+                                                               onClose: { [weak self] in self?.routerWindow?.close() }))
+        }
+        if let w = routerWindow { present(w) }
+    }
+
     func showUpdate(_ r: ReleaseInfo, force: Bool = false) {
         if !force, let m = updateModel, let w = updateWindow, w.isVisible, Updater.compare(m.release.version, r.version) == 0 {
             present(w)
@@ -1631,6 +1993,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(langItem)
         menu.addItem(.separator())
 
+        menu.addItem(menuItem("Router API…", #selector(menuRouter)))
         menu.addItem(menuItem(T("Donatur & donasi…", "Donors & donate…"), #selector(menuDonors)))
         menu.addItem(menuItem(T("Tentang & update…", "About & update…"), #selector(menuAbout)))
         menu.addItem(.separator())
@@ -1651,14 +2014,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func menuQuit() { NSApp.terminate(nil) }
     @objc func menuAbout() { showAbout() }
     @objc func menuDonors() { showDonors() }
+    @objc func menuRouter() { showRouter() }
     @objc func menuLanguage(_ sender: NSMenuItem) {
         guard let code = sender.representedObject as? String, code != Lang.choice else { return }
         let wasID = Lang.isID
         store.setLanguage(code)
         guard Lang.isID != wasID else { return }
         // Reopen windows in the new language
-        for w in [aboutWindow, donorsWindow] { w?.close() }
+        for w in [aboutWindow, donorsWindow, routerWindow] { w?.close() }
         aboutWindow = nil
+        routerWindow = nil
         donorsWindow = nil
         if let m = updateModel, let w = updateWindow, w.isVisible {
             if m.busy { return }
@@ -1720,7 +2085,7 @@ struct UsageMonitorMain {
             Task {
                 let inst = allProviders.filter { $0.installed() }.map { $0.id }
                 print("installed: " + (inst.isEmpty ? "(none)" : inst.joined(separator: ",")))
-                for p in [await fetchClaude(), await fetchCodex(), await fetchAntigravity()] {
+                for p in [await fetchClaude(), await fetchCodex(), await fetchAntigravity(), await fetchRouter()] {
                     print("\(p.name) plan=\(p.plan ?? "-") account=\(p.account ?? "-") error=\(p.error ?? "-")")
                     for w in p.rows { print("  \(w.label): \(pctText(w.percent)) | \(shortReset(w.resetAt))") }
                     for info in p.infos { print("  " + info) }

@@ -19,6 +19,8 @@ namespace UsageMonitor
         public event EventHandler RefreshRequested;
         public event EventHandler InfoRequested;
         public event EventHandler DonorsRequested;
+        /// "Reset balance bar" button on the router card.
+        public event EventHandler ResetRequested;
         /// Gear button: the argument is the screen point under the button where the settings menu opens.
         public event Action<Point> SettingsRequested;
 
@@ -35,8 +37,8 @@ namespace UsageMonitor
         List<ProviderStatus> statuses = new List<ProviderStatus>();
         DateTime? updated;
         bool busy;
-        RectangleF refreshRect, infoRect, settingsRect, donorsRect;
-        int hover;   // 0 none, 1 refresh, 2 info, 3 settings, 4 donors
+        RectangleF refreshRect, infoRect, settingsRect, donorsRect, resetRect;
+        int hover;   // 0 none, 1 refresh, 2 info, 3 settings, 4 donors, 5 reset balance bar
         readonly ToolTip tip = new ToolTip();
         int hiddenAt;
         float s = 1f;
@@ -44,7 +46,7 @@ namespace UsageMonitor
 
         // Compact layout (logical pixels at 96 DPI)
         const int W = 300, Pad = 10, HeaderH = 36, FooterH = 24, CardGap = 8;
-        const int CardTop = 9, CardHeader = 20, RowH = 30, LineH = 17, CardBottom = 5;
+        const int CardTop = 9, CardHeader = 20, RowH = 30, LineH = 17, CardBottom = 5, ButtonH = 24;
 
         public PopupForm()
         {
@@ -119,7 +121,8 @@ namespace UsageMonitor
         {
             if (p == null || p.Error != null) return CardTop + CardHeader + 34 + CardBottom;
             return CardTop + CardHeader + p.Rows().Count * RowH
-                   + p.Infos.Count * LineH + (p.Note != null ? LineH : 0) + CardBottom;
+                   + p.Infos.Count * LineH + (p.Note != null ? LineH : 0)
+                   + (p.CanReset ? ButtonH : 0) + CardBottom;
         }
 
         /// Compact reset label: "↻ 2j 12m · 13:00" / "↻ 3h 2j · Kam 13:00" (h = hari, j = jam, m = menit);
@@ -166,14 +169,16 @@ namespace UsageMonitor
         {
             base.OnMouseMove(e);
             int h = refreshRect.Contains(e.Location) ? 1 : infoRect.Contains(e.Location) ? 2
-                  : settingsRect.Contains(e.Location) ? 3 : donorsRect.Contains(e.Location) ? 4 : 0;
+                  : settingsRect.Contains(e.Location) ? 3 : donorsRect.Contains(e.Location) ? 4
+                  : resetRect.Contains(e.Location) ? 5 : 0;
             if (h == hover) return;
             hover = h;
             Cursor = h != 0 ? Cursors.Hand : Cursors.Default;
             tip.SetToolTip(this, h == 1 ? (busy ? L.T("Memuat…", "Loading…") : "Refresh")
                                : h == 2 ? L.T("Tentang & update", "About & update")
                                : h == 3 ? L.T("Pengaturan", "Settings")
-                               : h == 4 ? L.T("Donatur & donasi", "Donors & donate") : "");
+                               : h == 4 ? L.T("Donatur & donasi", "Donors & donate")
+                               : h == 5 ? L.T("Pakai setelah top up: bar saldo mulai lagi dari 0%", "Use after a top up: the balance bar restarts at 0%") : "");
             Invalidate();
         }
 
@@ -188,6 +193,7 @@ namespace UsageMonitor
             base.OnMouseClick(e);
             if (refreshRect.Contains(e.Location) && !busy && RefreshRequested != null) RefreshRequested(this, EventArgs.Empty);
             else if (infoRect.Contains(e.Location) && InfoRequested != null) InfoRequested(this, EventArgs.Empty);
+            else if (resetRect.Contains(e.Location) && ResetRequested != null) ResetRequested(this, EventArgs.Empty);
             else if (donorsRect.Contains(e.Location) && DonorsRequested != null) DonorsRequested(this, EventArgs.Empty);
             else if (settingsRect.Contains(e.Location) && SettingsRequested != null)
                 SettingsRequested(PointToScreen(new Point((int)settingsRect.Right, (int)settingsRect.Bottom)));
@@ -204,7 +210,7 @@ namespace UsageMonitor
             using (var hb = new SolidBrush(Color.FromArgb(60, 60, 60)))
             {
                 RectangleF[] rects = { RectangleF.Empty, refreshRect, infoRect, settingsRect, donorsRect };
-                if (hover > 0 && !(hover == 1 && busy)) using (var p = Round(rects[hover], F(6))) g.FillPath(hb, p);
+                if (hover > 0 && hover < rects.Length && !(hover == 1 && busy)) using (var p = Round(rects[hover], F(6))) g.FillPath(hb, p);
             }
             using (var sym = new Font("Segoe UI Symbol", F(15), GraphicsUnit.Pixel))
             using (var gearF = new Font("Segoe UI Symbol", F(16), GraphicsUnit.Pixel))
@@ -247,6 +253,7 @@ namespace UsageMonitor
 
                 DrawHeaderButtons(g);
 
+                resetRect = RectangleF.Empty;
                 float y = F(HeaderH);
                 for (int i = 0; i < defs.Count; i++)
                 {
@@ -318,8 +325,19 @@ namespace UsageMonitor
                         iy += F(LineH);
                     }
                     if (p.Note != null)
+                    {
                         using (var nb = new SolidBrush(Color.FromArgb(240, 170, 90)))
                             g.DrawString("⚠ " + p.Note, tiny, nb, ix - F(2), iy);
+                        iy += F(LineH);
+                    }
+                    if (p.CanReset)
+                    {
+                        string text = L.T("↺ Reset bar saldo", "↺ Reset balance bar");
+                        resetRect = new RectangleF(ix, iy + F(3), g.MeasureString(text, tiny).Width + F(14), F(19));
+                        using (var bb = new SolidBrush(hover == 5 ? Color.FromArgb(84, 84, 84) : Color.FromArgb(62, 62, 62)))
+                        using (var bp = Round(resetRect, F(5))) g.FillPath(bb, bp);
+                        g.DrawString(text, tiny, fg, resetRect.X + F(7), resetRect.Y + F(2.5f));
+                    }
                 }
             }
             return y + h;

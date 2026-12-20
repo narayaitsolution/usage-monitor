@@ -11,6 +11,10 @@ Aplikasi menu bar macOS untuk memantau usage **Claude** (`claude` CLI) dan **Cha
 - Refresh otomatis tiap 5 menit.
 - **Cek update** dari GitHub Releases setiap aplikasi dibuka, dan manual lewat **ⓘ → Periksa update**. Saat tombol **Update** diklik, versi aplikasi dibandingkan lagi dengan versi terbaru di GitHub: jika sama, tidak ada yang diunduh; jika GitHub lebih baru, update ditawarkan dan diunduh. Versi baru diunduh ke folder Downloads (file rilis `-macos.zip`/`.dmg`, atau kode sumber jika rilis tidak menyertakannya); ganti `UsageMonitor.app` secara manual. **Skip** menyembunyikan tawaran untuk versi tersebut.
 
+## Router API (OpenAI compatible)
+
+Klik kanan icon → **Router API…** → isi Base URL (mis. `https://kenari.id/v1`) dan API Key → **Tes koneksi** → **Simpan**. Untuk kenari.id tampil kuota paket dan bar saldo; setelah top up klik **↺ Reset bar saldo** (ada konfirmasi). Key disimpan di Keychain. Karena aplikasi hanya ditandatangani ad-hoc, macOS bisa meminta izin Keychain lagi setelah build ulang. Detail: [README utama](../README.md#router-api-openai-compatible).
+
 ## Persyaratan
 
 - macOS 12 (Monterey) atau lebih baru.

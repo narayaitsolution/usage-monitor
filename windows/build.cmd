@@ -19,7 +19,7 @@ if "%INSTALL%"=="1" (
 )
 
 "%CSC%" /nologo /target:winexe /optimize+ /out:UsageMonitor.exe /win32icon:app.ico ^
-  /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll ^
+  /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll /r:System.Security.dll ^
   src\*.cs
 if errorlevel 1 (echo Build GAGAL & exit /b 1)
 echo Build OK: %~dp0UsageMonitor.exe

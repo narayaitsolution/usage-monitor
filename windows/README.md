@@ -13,6 +13,10 @@ Aplikasi system tray Windows untuk memantau batas usage **Claude** (login via `c
 - Refresh otomatis tiap 5 menit, plus saat popup dibuka jika data lebih dari 60 detik.
 - **Cek update** dari GitHub Releases setiap aplikasi dibuka, dan manual lewat **ⓘ → Periksa update**. Saat tombol **Update** diklik, versi aplikasi dibandingkan lagi dengan versi terbaru di GitHub: jika sama, tidak ada yang diunduh; jika GitHub lebih baru, update ditawarkan dan diunduh. Versi baru (`UsageMonitor.exe`) diunduh ke folder Downloads; pindahkan sendiri menggantikan file lama (aplikasi portable). **Skip** menyembunyikan tawaran untuk versi tersebut (disimpan di `HKCU\Software\UsageMonitor`, value `SkippedVersion`).
 
+## Router API (OpenAI compatible)
+
+Klik kanan icon → **Router API…** → isi Base URL (mis. `https://kenari.id/v1`) dan API Key → **Tes koneksi** → **Simpan**. Untuk kenari.id tampil kuota paket dan bar saldo; setelah top up klik **↺ Reset bar saldo** (ada konfirmasi). Detail: [README utama](../README.md#router-api-openai-compatible).
+
 ## Persyaratan
 
 - Windows 10 (1903+) atau Windows 11. .NET Framework 4.8 sudah bawaan, tidak perlu install apa pun.
@@ -60,6 +64,8 @@ Aplikasi hanya **membaca** token login yang sudah dibuat oleh masing-masing CLI.
 | Claude | `%USERPROFILE%\.claude\.credentials.json` (email dari `%USERPROFILE%\.claude.json`) | `GET https://api.anthropic.com/api/oauth/usage` (header `anthropic-beta: oauth-2025-04-20`) |
 | ChatGPT | `%CODEX_HOME%\auth.json`, default `%USERPROFILE%\.codex\auth.json` | `GET https://chatgpt.com/backend-api/wham/usage` (header `ChatGPT-Account-Id`) |
 | Antigravity | Windows Credential Manager, entri `gemini:antigravity` (dibuat `agy`) | `POST https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist`, `.../v1internal:retrieveUserQuotaSummary` dan `.../v1internal:fetchAvailableModels` (kuota Gemini) (header `User-Agent: antigravity`; host `daily-` sama dengan yang dipakai `agy`) |
+| Router API (kenari.id) | Base URL di `HKCU\Software\UsageMonitor`, API Key terenkripsi DPAPI di tempat yang sama | `GET /v1/account/quota`, `/v1/account/balance`, `/v1/usage?start=…&end=…` |
+| Router API (lainnya) | sama | `GET /v1/dashboard/billing/subscription` dan `/v1/dashboard/billing/usage` |
 
 Jika token kedaluwarsa atau ditolak (401/403), popup meminta kamu membuka `claude` / `codex` sekali agar CLI me-refresh token.
 
@@ -75,6 +81,8 @@ Jika token kedaluwarsa atau ditolak (401/403), popup meminta kamu membuka `claud
 | `src/Models.cs` | `ProviderStatus`, `UsageWindow` |
 | `src/Fetcher.cs` | Membaca kredensial & memanggil API usage Claude / ChatGPT |
 | `src/Antigravity.cs` | Membaca login `agy` dari Credential Manager & memanggil API kuota Antigravity |
+| `src/Router.cs` | Pengaturan router (Base URL, API Key) & cek usage router OpenAI compatible |
+| `src/RouterForm.cs` | Jendela **Router API…** |
 | `src/Http.cs` | HTTP GET helper + `HttpException` |
 | `src/Json.cs` | Helper parsing JSON (`JavaScriptSerializer`) |
 | `src/TrayContext.cs` | Icon tray, menu, timer refresh, notifikasi, startup |

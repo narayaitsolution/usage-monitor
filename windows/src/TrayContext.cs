@@ -33,6 +33,7 @@ namespace UsageMonitor
         AboutForm about;
         UpdateForm updateForm;
         DonorsForm donors;
+        RouterForm router;
 
         [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
 
@@ -45,6 +46,7 @@ namespace UsageMonitor
             popup.RefreshRequested += delegate { RefreshAsync(); };
             popup.InfoRequested += delegate { ShowAbout(); };
             popup.DonorsRequested += delegate { ShowDonors(); };
+            popup.ResetRequested += delegate { ResetBalanceBar(); };
             // The gear button opens the same menu as a right-click on the tray icon
             popup.SettingsRequested += delegate(Point p) { menu.Show(p, ToolStripDropDownDirection.BelowLeft); };
 
@@ -96,6 +98,7 @@ namespace UsageMonitor
             providerHeader = new ToolStripLabel(L.T("Tampilkan akun:", "Show accounts:")) { ForeColor = SystemColors.GrayText };
             menu.Items.Add(providerHeader);
             // provider checkboxes are inserted after the header in BuildProviderItems()
+            menu.Items.Add("Router API…", null, delegate { ShowRouter(); });
             menu.Items.Add(new ToolStripSeparator());
             startupItem = new ToolStripMenuItem(L.T("Jalankan saat Windows start", "Run at Windows startup"), null, delegate { ToggleStartup(); });
             startupItem.Checked = IsStartupEnabled();
@@ -137,6 +140,7 @@ namespace UsageMonitor
             BuildMenu();
             if (L.Id == wasId) return;
             // Reopen windows in the new language; texts from the last fetch are redone by a refresh
+            if (router != null && !router.IsDisposed) { router.Close(); router = null; }
             if (about != null && !about.IsDisposed) { about.Close(); about = null; }
             if (donors != null && !donors.IsDisposed) { donors.Close(); donors = null; }
             if (updateForm != null && !updateForm.IsDisposed)
@@ -145,6 +149,46 @@ namespace UsageMonitor
                 if (!updateForm.Busy) { updateForm.Close(); ShowUpdate(r); }
             }
             foreach (var st in data.Values) st.Note = null;
+            UpdateView();
+            RefreshAsync();
+        }
+
+        void ShowRouter()
+        {
+            popup.Hide();
+            if (router == null || router.IsDisposed)
+            {
+                router = new RouterForm();
+                router.Changed += delegate { RouterChanged(); };
+            }
+            router.Show();
+            router.Activate();
+        }
+
+        /// Router saved or removed: forget the old data and back-off, then fetch again.
+        void RouterChanged()
+        {
+            var def = Providers.All.First(d => d.Id == "router");
+            def.Title = RouterConfig.Title;
+            data.Remove(def.Id);
+            nextAllowed.Remove(def.Id);
+            backoffMin.Remove(def.Id);
+            hidden.Remove(def.Id);
+            SaveHidden();
+            installed = Providers.Installed();
+            BuildProviderItems();
+            UpdateView();
+            RefreshAsync();
+        }
+
+        void ResetBalanceBar()
+        {
+            popup.Hide();
+            if (MessageBox.Show(L.T("Reset bar saldo ke 0%? Pemakaian dihitung mulai sekarang. Lakukan ini setelah top up.",
+                                    "Reset the balance bar to 0%? Spending is counted from now on. Do this after a top up."),
+                                AppInfo.Name, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            RouterConfig.ResetBalanceBar();
+            data.Remove("router");
             UpdateView();
             RefreshAsync();
         }
@@ -386,6 +430,8 @@ namespace UsageMonitor
             if (p.Error != null) return d.Short + ": error";
             if (p.FixedRows) return d.Short + " 5h " + Pct(p.Five.Percent) + " | 7d " + Pct(p.Week.Percent);
             var rows = p.Rows();
+            if (d.Id == "router")
+                return d.Short + (rows.Count == 0 ? ": OK" : " " + string.Join(" | ", rows.Take(2).Select(r => Pct(r.Percent)).ToArray()));
             return d.Short + (rows.Count == 0 ? " -" : " 7d " + Pct(rows[0].Percent)
                               + (rows.Count > 1 ? " | " + Pct(rows[1].Percent) : ""));
         }
@@ -488,6 +534,7 @@ namespace UsageMonitor
             if (about != null && !about.IsDisposed) about.Close();
             if (updateForm != null && !updateForm.IsDisposed) updateForm.Close();
             if (donors != null && !donors.IsDisposed) donors.Close();
+            if (router != null && !router.IsDisposed) router.Close();
             tray.Visible = false;
             tray.Dispose();
             if (currentHIcon != IntPtr.Zero) DestroyIcon(currentHIcon);

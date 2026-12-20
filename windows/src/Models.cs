@@ -45,6 +45,7 @@ namespace UsageMonitor
             return list;
         }
         public Color Accent;
+        public bool CanReset;      // router balance bar: show the reset button
         public bool RateLimited;   // server answered HTTP 429
         public bool KeepPrevious;  // soft error (e.g. expired token): keep showing the last good data with Error as note
         public string Note;        // shown under the rows, e.g. when displaying older data
@@ -81,6 +82,11 @@ namespace UsageMonitor
             {
                 Id = "antigravity", Title = "Antigravity", MenuTitle = "Antigravity (agy)", Short = "AG",
                 Accent = Fetcher.AntigravityColor, Fetch = Fetcher.FetchAntigravity, Installed = Fetcher.AntigravityInstalled
+            },
+            new ProviderDef
+            {
+                Id = "router", Title = RouterConfig.Title, MenuTitle = "Router (API key)", Short = "API",
+                Accent = Fetcher.RouterColor, Fetch = Fetcher.FetchRouter, Installed = Fetcher.RouterInstalled
             },
         };
 

@@ -1,14 +1,15 @@
 # Usage Monitor
 
-A small system tray / menu bar app that shows the remaining usage limits of your **Claude**, **ChatGPT** and **Antigravity** accounts, read from the CLIs you are already signed in to:
+A small system tray / menu bar app that shows the usage limits of your **Claude**, **ChatGPT** and **Antigravity** accounts, read from the CLIs you are already signed in to, and the usage of an **API key** on an OpenAI-compatible router:
 
 | Account | Sign in with | Shows |
 |---|---|---|
 | **Claude** | [`claude` CLI (Claude Code)](https://docs.anthropic.com/en/docs/claude-code), Pro/Max plan | 5-hour and 7-day limits, extra model limits, limit resets |
 | **ChatGPT** | [Codex CLI](https://github.com/openai/codex), *Sign in with ChatGPT* | 5-hour and 7-day limits, usage limit resets |
 | **Antigravity** | Antigravity CLI (`agy`), Google account | Weekly quota per model group (e.g. `7 days · Claude & GPT`, `7 days · Gemini`) |
+| **Router API** | Base URL + API key, right-click → *Router API…* | [kenari.id](https://kenari.id): plan quota, balance bar (spent vs. spent + remaining, last 365 days; reset button for after a top up). Other routers: only those with `/v1/dashboard/billing` endpoints |
 
-Available for **Windows**, **macOS** and **Linux**. Only the CLIs installed on your computer are shown.
+Available for **Windows**, **macOS** and **Linux**. Only the CLIs installed on your computer are shown; the router card appears after you set it up.
 
 ## Features
 
@@ -27,7 +28,15 @@ Available for **Windows**, **macOS** and **Linux**. Only the CLIs installed on y
 
 ## Install
 
-**Windows** — no SDK needed:
+All files are on the [latest release](https://github.com/narayaitsolution/usage-monitor/releases/latest) page.
+
+### Windows 10 (1903+) / 11
+
+No SDK or runtime to install.
+
+**Download:** get `UsageMonitor.exe` from the latest release, put it in a folder of your choice and double-click it. Turn on **Run at Windows startup** from the right-click menu. The file is not code signed, so SmartScreen may warn: *More info* → *Run anyway*.
+
+**Or build from source** (needs Git):
 
 ```cmd
 git clone https://github.com/narayaitsolution/usage-monitor.git
@@ -35,26 +44,67 @@ cd usage-monitor\windows
 build.cmd install
 ```
 
-This builds `UsageMonitor.exe`, enables start at login and runs it. Or download `UsageMonitor.exe` from the [latest release](https://github.com/narayaitsolution/usage-monitor/releases/latest).
+This builds `UsageMonitor.exe`, enables start at login and runs it. To update, run `git pull` and `build.cmd install` again.
 
-**macOS** — needs Xcode Command Line Tools:
+### macOS 12+
 
-```sh
-cd macos && ./build.sh && open UsageMonitor.app
-```
-
-**Linux** — needs Python 3.8+, GTK 3 and AppIndicator (plus `secret-tool` for Antigravity):
+Built from source on your Mac:
 
 ```sh
-sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 libnotify-bin libsecret-tools
-python3 linux/usagemonitor.py
+xcode-select --install        # once, if you don't have the Command Line Tools
+git clone https://github.com/narayaitsolution/usage-monitor.git
+cd usage-monitor/macos
+./build.sh
+cp -R UsageMonitor.app /Applications/
+open /Applications/UsageMonitor.app
 ```
+
+The icon appears in the menu bar. Turn on **Run at login** in its popup. To update, run `git pull` and `./build.sh`, then copy the app again.
+
+### Linux (GTK desktop)
+
+1. Install the dependencies:
+
+   ```sh
+   # Ubuntu / Debian / Mint
+   sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 libnotify-bin libsecret-tools
+   # Fedora
+   sudo dnf install python3-gobject gtk3 libayatana-appindicator-gtk3 libnotify libsecret
+   # Arch
+   sudo pacman -S python-gobject gtk3 libayatana-appindicator libnotify libsecret
+   ```
+
+2. Download `usagemonitor.py` and `usagemonitor.svg` from the latest release into one folder (or clone the repository), then run it:
+
+   ```sh
+   mkdir -p ~/.local/share/usagemonitor && cd ~/.local/share/usagemonitor
+   curl -LO https://github.com/narayaitsolution/usage-monitor/releases/latest/download/usagemonitor.py
+   curl -LO https://github.com/narayaitsolution/usage-monitor/releases/latest/download/usagemonitor.svg
+   python3 usagemonitor.py &
+   ```
+
+3. Turn on **Run at login** from the tray menu. GNOME (other than Ubuntu) needs the *AppIndicator and KStatusNotifierItem Support* extension.
 
 See the README in each platform folder for details.
 
+## Router API (OpenAI-compatible)
+
+Open **Router API…** (right-click the tray icon; on Linux, the tray menu), enter the **Base URL** (e.g. `https://kenari.id/v1`) and your **API key**, press **Test**, then **Save**.
+
+The OpenAI API has no usage endpoint for API keys, so this works only with:
+
+- **[kenari.id](https://kenari.id)**: plan quota (5 hours, 7 days, 30 days) and coupon when you have them, and a balance bar.
+- Routers with `/v1/dashboard/billing/subscription` and `/usage` (e.g. One API / New API). Not tested against a real server.
+
+**Balance bar:** spent ÷ (spent + remaining balance), where *spent* is what was paid from the balance in the last 365 days. After a top up, press **↺ Reset balance bar** and confirm: the bar restarts at 0% and spending is counted from that moment.
+
+Use an unrestricted key: a key with a model, spending or token limit cannot read the balance and quota.
+
+The key is stored on your computer (Windows: encrypted with DPAPI; macOS: Keychain; Linux: `~/.config/usagemonitor/router.json`, readable by your user only) and is sent only to the Base URL you entered.
+
 ## Privacy
 
-Usage Monitor only **reads** the sign-in tokens saved by each CLI and asks the same servers the CLIs use. Tokens are never changed, refreshed or sent anywhere else. There is no telemetry.
+Usage Monitor only **reads** the sign-in tokens saved by each CLI and asks the same servers the CLIs use. Tokens are never changed, refreshed or sent anywhere else. A router API key is sent only to that router. There is no telemetry.
 
 The usage endpoints are not officially documented, and requests identify as the official CLI (`claude-cli`, `agy`), so this may stop working at any time. Use at your own risk.
 

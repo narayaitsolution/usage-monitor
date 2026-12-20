@@ -16,9 +16,9 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyProduct("Usage Monitor")]
 [assembly: System.Reflection.AssemblyCompany("Naraya IT Solution")]
 [assembly: System.Reflection.AssemblyCopyright("Copyright (c) 2026 Naraya IT Solution")]
-[assembly: System.Reflection.AssemblyVersion("3.3.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("3.3.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("3.3")]
+[assembly: System.Reflection.AssemblyVersion("4.0.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("4.0.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("4.0")]
 
 namespace UsageMonitor
 {
@@ -36,7 +36,7 @@ namespace UsageMonitor
                 var inst = new List<string>();
                 foreach (var d in Providers.All) if (d.Installed()) inst.Add(d.Id);
                 sb.AppendLine("installed: " + (inst.Count > 0 ? string.Join(",", inst.ToArray()) : "(none)"));
-                foreach (var p in new[] { Fetcher.FetchClaude(), Fetcher.FetchCodex(), Fetcher.FetchAntigravity() })
+                foreach (var p in new[] { Fetcher.FetchClaude(), Fetcher.FetchCodex(), Fetcher.FetchAntigravity(), Fetcher.FetchRouter() })
                 {
                     sb.AppendLine(p.Name + " plan=" + p.Plan + " account=" + p.Account + " error=" + p.Error);
                     foreach (var w in p.Rows())
@@ -81,13 +81,14 @@ namespace UsageMonitor
                 File.WriteAllText(args[1], outText);
                 return;
             }
-            if (args.Length == 2 && (args[0] == "--preview-about" || args[0] == "--preview-update" || args[0] == "--preview-donors"))
+            if (args.Length == 2 && (args[0] == "--preview-about" || args[0] == "--preview-update" || args[0] == "--preview-donors" || args[0] == "--preview-router"))
             {
                 // Render the About / Update / Donors window to a PNG (the update window uses a sample release)
                 try { SetProcessDPIAware(); } catch { }
                 ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
                 Form f = args[0] == "--preview-about" ? (Form)new AboutForm()
                     : args[0] == "--preview-donors" ? (Form)new DonorsForm()
+                    : args[0] == "--preview-router" ? (Form)new RouterForm()
                     : new UpdateForm(new ReleaseInfo { Version = "2.1", Tag = "v2.1", AssetName = "UsageMonitor.exe", AssetUrl = "x",
                                                        Notes = "Contoh catatan rilis:\n- Perbaikan tampilan popup\n- Waktu reset lebih akurat" });
                 f.StartPosition = FormStartPosition.Manual;
