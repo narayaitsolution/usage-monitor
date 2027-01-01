@@ -16,9 +16,9 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyProduct("Usage Monitor")]
 [assembly: System.Reflection.AssemblyCompany("Naraya IT Solution")]
 [assembly: System.Reflection.AssemblyCopyright("Copyright (c) 2026 Naraya IT Solution")]
-[assembly: System.Reflection.AssemblyVersion("4.0.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("4.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("4.0")]
+[assembly: System.Reflection.AssemblyVersion("5.0.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("5.0.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("5.0")]
 
 namespace UsageMonitor
 {
@@ -29,6 +29,52 @@ namespace UsageMonitor
         [STAThread]
         static void Main(string[] args)
         {
+            if (args.Length > 0 && args[0] == "--test-cli-login")
+            {
+                if (args.Length != 3) { Environment.ExitCode = 2; return; }
+                L.UseEnglishForOfflineTest();
+                CliDiagnostics.Login(args[1], args[2]);
+                return;
+            }
+            if (args.Length > 0 && args[0] == "--test-cli-parse")
+            {
+                if (args.Length != 2) { Environment.ExitCode = 2; return; }
+                L.UseEnglishForOfflineTest();
+                CliDiagnostics.Offline(args[1]);
+                return;
+            }
+            if (args.Length > 0 && args[0] == "--test-web-parse")
+            {
+                if (args.Length != 4) { Environment.ExitCode = 2; return; }
+                L.UseEnglishForOfflineTest();
+                UsageDiagnostics.Parse(args[1], args[2], args[3]);
+                return;
+            }
+            if (args.Length > 0 && args[0] == "--test-accounts")
+            {
+                if (args.Length != 2) { Environment.ExitCode = 2; return; }
+                L.UseEnglishForOfflineTest();
+                AccountDiagnostics.Test(args[1]);
+                return;
+            }
+            if (args.Length > 0 && args[0] == "--test-gemini")
+            {
+                if (args.Length != 2) { Environment.ExitCode = 2; return; }
+                L.UseEnglishForOfflineTest();
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+                GeminiTest.Run(args[1]);
+                return;
+            }
+            if (args.Length > 0 && args[0] == "--preview-accounts")
+            {
+                if (args.Length != 2) { Environment.ExitCode = 2; return; }
+                L.UseEnglishForOfflineTest();
+                try { SetProcessDPIAware(); } catch { }
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                AccountDiagnostics.Preview(args[1]);
+                return;
+            }
             if (args.Length == 2 && args[0] == "--test")
             {
                 ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;

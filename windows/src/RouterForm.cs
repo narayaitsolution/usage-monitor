@@ -34,7 +34,7 @@ namespace UsageMonitor
             test = b[1];
             test.Click += delegate { Test(); };
             b[2].Enabled = RouterConfig.BaseUrl.Length > 0;
-            b[2].Click += delegate { RouterConfig.Clear(); Notify(); Close(); };
+            b[2].Click += delegate { if (RemoveConfiguration(this)) { Notify(); Close(); } };
             b[3].Click += delegate { Close(); };
             AcceptButton = b[0];
             End();
@@ -49,6 +49,17 @@ namespace UsageMonitor
         }
 
         void Notify() { if (Changed != null) Changed(this, EventArgs.Empty); }
+
+        internal static bool RemoveConfiguration(IWin32Window owner)
+        {
+            try { RouterConfig.Clear(); return true; }
+            catch (Exception)
+            {
+                MessageBox.Show(owner, L.T("Konfigurasi router belum terhapus.", "Router configuration could not be fully removed."),
+                    AppInfo.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+        }
 
         /// Validated input. The saved key is only reused for the same server, never sent to a new one.
         bool Read(out string baseUrl, out string apiKey)

@@ -14,11 +14,12 @@ namespace UsageMonitor
     static partial class Fetcher
     {
         public static readonly Color AntigravityColor = Color.FromArgb(66, 133, 244);
+        public static readonly Color GeminiColor = Color.FromArgb(171, 71, 188);
         const string AgyCredential = "gemini:antigravity";
         // Identity sent with the Antigravity requests (see FetchAntigravity)
         const string AntigravityUserAgent = "antigravity";
         // agy talks to the "daily" Cloud Code host; the plain cloudcode-pa host reports a different (unused) quota
-        const string CloudCode = "https://daily-cloudcode-pa.googleapis.com/v1internal:";
+        public const string CloudCode = "https://daily-cloudcode-pa.googleapis.com/v1internal:";
 
         public static bool AntigravityInstalled()
         {
@@ -30,6 +31,14 @@ namespace UsageMonitor
 
         // Google Cloud project of the Code Assist account, from loadCodeAssist (cached per account)
         static string agyProjectFor, agyProject, agyPlan;
+
+        /// Per-account project/plan cache for the shared quota fetch.
+        public interface IAntigravityCache
+        {
+            string Project { get; set; }
+            string Plan { get; set; }
+            string ForAccount { get; set; }
+        }
 
         public static ProviderStatus FetchAntigravity()
         {
@@ -53,75 +62,8 @@ namespace UsageMonitor
                     return s;
                 }
 
-                var h = new Dictionary<string, string>();
-                h["Authorization"] = "Bearer " + token;
-                // The quota endpoints answer 403 to unknown clients, so the request identifies itself as agy
-                h["User-Agent"] = AntigravityUserAgent;
-
-                if (agyProject == null || agyProjectFor != s.Account)
-                {
-                    object lca = Json.Parse(Http.Post(CloudCode + "loadCodeAssist", h,
-                        "{\"metadata\":{\"ideType\":\"ANTIGRAVITY\",\"platform\":\"PLATFORM_UNSPECIFIED\",\"pluginType\":\"GEMINI\"}}"));
-                    agyProject = Json.Str(lca, "cloudaicompanionProject");
-                    agyPlan = ShortPlanName(Json.Str(Json.Obj(lca, "paidTier"), "name") ?? Json.Str(Json.Obj(lca, "currentTier"), "name"));
-                    agyProjectFor = s.Account;
-                }
-                s.Plan = agyPlan;
-
-                object root = Json.Parse(Http.Post(CloudCode + "retrieveUserQuotaSummary", h,
-                    "{\"project\":" + JsonString(agyProject ?? "") + "}"));
-                var groups = Json.Get(root, "groups") as object[] ?? new object[0];
-                foreach (object gr in groups)
-                {
-                    string group = ShortGroupName(Json.Str(gr, "displayName"));
-                    var buckets = Json.Get(gr, "buckets") as object[] ?? new object[0];
-                    foreach (object b in buckets)
-                    {
-                        if (Json.Get(b, "disabled") is bool && (bool)Json.Get(b, "disabled")) continue;
-                        string win = WindowLabel(Json.Str(b, "window"), Json.Str(b, "displayName"));
-                        var w = new UsageWindow(group != null ? win + " · " + group : win);
-                        double? frac = Json.Num(b, "remainingFraction");
-                        double? amount = Json.Num(b, "remainingAmount");
-                        // a used-up bucket omits remainingFraction (proto default 0)
-                        if (!frac.HasValue && !amount.HasValue) frac = 0;
-                        if (frac.HasValue) w.Percent = Math.Max(0, Math.Min(100, (1 - frac.Value) * 100));
-                        else w.Label += L.T(" (sisa ", " (") + amount.Value + L.T(")", " left)");
-                        w.ResetAt = ParseIso(Json.Str(b, "resetTime"));
-                        s.MoreRows.Add(w);
-                    }
-                }
-
-                // Gemini models are not in the quota summary: their shared limit comes per model from fetchAvailableModels
-                if (!s.MoreRows.Exists(r => r.Label.Contains("Gemini")))
-                {
-                    try
-                    {
-                        object fam = Json.Parse(Http.Post(CloudCode + "fetchAvailableModels", h,
-                            "{\"project\":" + JsonString(agyProject ?? "") + "}"));
-                        var models = Json.Obj(fam, "models");
-                        double? minFrac = null; DateTime? reset = null;
-                        if (models != null)
-                            foreach (var kv in models)
-                            {
-                                if (!kv.Key.StartsWith("gemini", StringComparison.OrdinalIgnoreCase)) continue;
-                                var qi = Json.Obj(kv.Value, "quotaInfo");
-                                DateTime? r = ParseIso(Json.Str(qi, "resetTime"));
-                                if (qi == null || !r.HasValue) continue;
-                                double f = Json.Num(qi, "remainingFraction") ?? 0;
-                                if (!minFrac.HasValue || f < minFrac.Value) minFrac = f;
-                                if (!reset.HasValue || r.Value < reset.Value) reset = r;
-                            }
-                        if (minFrac.HasValue)
-                        {
-                            var w = new UsageWindow(WindowLabel("weekly", null) + " · Gemini");
-                            w.Percent = Math.Max(0, Math.Min(100, (1 - minFrac.Value) * 100));
-                            w.ResetAt = reset;
-                            s.MoreRows.Add(w);
-                        }
-                    }
-                    catch (HttpException ex) { if (s.MoreRows.Count == 0) throw; s.Infos.Add("Gemini: HTTP " + ex.Code); }
-                }
-                if (s.MoreRows.Count == 0) s.Infos.Add(L.T("Tidak ada batas kuota untuk akun ini.", "No quota limits reported for this account."));
+                var cache = new AntigravityCache();
+                FetchAntigravityQuota(s, token, s.Account, cache);
             }
             catch (HttpException ex)
             {
@@ -135,6 +77,94 @@ namespace UsageMonitor
             }
             catch (Exception ex) { s.Error = ex.Message; }
             return s;
+        }
+
+        // Per-account project/plan cache for the existing Antigravity card
+        sealed class AntigravityCache : IAntigravityCache
+        {
+            public string Project { get { return agyProject; } set { agyProject = value; } }
+            public string Plan { get { return agyPlan; } set { agyPlan = value; } }
+            public string ForAccount { get { return agyProjectFor; } set { agyProjectFor = value; } }
+        }
+
+        /// Shared quota fetch used by both the Antigravity card and the Gemini extra accounts.
+        /// Reads the quota endpoints with the given Bearer token; caches project and plan per account.
+        internal static void FetchAntigravityQuota(ProviderStatus s, string token, string account, IAntigravityCache cache)
+        {
+            FetchAntigravityQuota(s, token, account, cache, CloudCode);
+        }
+
+        internal static void FetchAntigravityQuota(ProviderStatus s, string token, string account, IAntigravityCache cache, string cloudCodeUrl)
+        {
+            var h = new Dictionary<string, string>();
+            h["Authorization"] = "Bearer " + token;
+            // The quota endpoints answer 403 to unknown clients, so the request identifies itself as agy
+            h["User-Agent"] = AntigravityUserAgent;
+
+            if (cache.Project == null || cache.ForAccount != account)
+            {
+                object lca = Json.Parse(Http.Post(cloudCodeUrl + "loadCodeAssist", h,
+                    "{\"metadata\":{\"ideType\":\"ANTIGRAVITY\",\"platform\":\"PLATFORM_UNSPECIFIED\",\"pluginType\":\"GEMINI\"}}"));
+                cache.Project = Json.Str(lca, "cloudaicompanionProject");
+                cache.Plan = ShortPlanName(Json.Str(Json.Obj(lca, "paidTier"), "name") ?? Json.Str(Json.Obj(lca, "currentTier"), "name"));
+                cache.ForAccount = account;
+            }
+            s.Plan = cache.Plan;
+
+            object root = Json.Parse(Http.Post(cloudCodeUrl + "retrieveUserQuotaSummary", h,
+                "{\"project\":" + JsonString(cache.Project ?? "") + "}"));
+            var groups = Json.Get(root, "groups") as object[] ?? new object[0];
+            foreach (object gr in groups)
+            {
+                string group = ShortGroupName(Json.Str(gr, "displayName"));
+                var buckets = Json.Get(gr, "buckets") as object[] ?? new object[0];
+                foreach (object b in buckets)
+                {
+                    if (Json.Get(b, "disabled") is bool && (bool)Json.Get(b, "disabled")) continue;
+                    string win = WindowLabel(Json.Str(b, "window"), Json.Str(b, "displayName"));
+                    var w = new UsageWindow(group != null ? win + " · " + group : win);
+                    double? frac = Json.Num(b, "remainingFraction");
+                    double? amount = Json.Num(b, "remainingAmount");
+                    // a used-up bucket omits remainingFraction (proto default 0)
+                    if (!frac.HasValue && !amount.HasValue) frac = 0;
+                    if (frac.HasValue) w.Percent = Math.Max(0, Math.Min(100, (1 - frac.Value) * 100));
+                    else w.Label += L.T(" (sisa ", " (") + amount.Value + L.T(")", " left)");
+                    w.ResetAt = ParseIso(Json.Str(b, "resetTime"));
+                    s.MoreRows.Add(w);
+                }
+            }
+
+            // Gemini models are not in the quota summary: their shared limit comes per model from fetchAvailableModels
+            if (!s.MoreRows.Exists(r => r.Label.Contains("Gemini")))
+            {
+                try
+                {
+                    object fam = Json.Parse(Http.Post(cloudCodeUrl + "fetchAvailableModels", h,
+                        "{\"project\":" + JsonString(cache.Project ?? "") + "}"));
+                    var models = Json.Obj(fam, "models");
+                    double? minFrac = null; DateTime? reset = null;
+                    if (models != null)
+                        foreach (var kv in models)
+                        {
+                            if (!kv.Key.StartsWith("gemini", StringComparison.OrdinalIgnoreCase)) continue;
+                            var qi = Json.Obj(kv.Value, "quotaInfo");
+                            DateTime? r = ParseIso(Json.Str(qi, "resetTime"));
+                            if (qi == null || !r.HasValue) continue;
+                            double f = Json.Num(qi, "remainingFraction") ?? 0;
+                            if (!minFrac.HasValue || f < minFrac.Value) minFrac = f;
+                            if (!reset.HasValue || r.Value < reset.Value) reset = r;
+                        }
+                    if (minFrac.HasValue)
+                    {
+                        var w = new UsageWindow(WindowLabel("weekly", null) + " · Gemini");
+                        w.Percent = Math.Max(0, Math.Min(100, (1 - minFrac.Value) * 100));
+                        w.ResetAt = reset;
+                        s.MoreRows.Add(w);
+                    }
+                }
+                catch (HttpException ex) { if (s.MoreRows.Count == 0) throw; s.Infos.Add("Gemini: HTTP " + ex.Code); }
+            }
+            if (s.MoreRows.Count == 0) s.Infos.Add(L.T("Tidak ada batas kuota untuk akun ini.", "No quota limits reported for this account."));
         }
 
         /// "weekly" -> "7 hari", "daily" -> "1 hari"; otherwise the bucket's own name.

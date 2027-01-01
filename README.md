@@ -9,7 +9,7 @@ A small system tray / menu bar app that shows the usage limits of your **Claude*
 | **Antigravity** | Antigravity CLI (`agy`), Google account | Weekly quota per model group (e.g. `7 days · Claude & GPT`, `7 days · Gemini`) |
 | **Router API** | Base URL + API key, right-click → *Router API…* | [kenari.id](https://kenari.id): plan quota, balance bar (spent vs. spent + remaining, last 365 days; reset button for after a top up). Other routers: only those with `/v1/dashboard/billing` endpoints |
 
-Available for **Windows**, **macOS** and **Linux**. Only the CLIs installed on your computer are shown; the router card appears after you set it up.
+Available for **Windows**, **macOS** and **Linux**. CLI cards are shown for the CLIs installed on your computer. The router card appears after you set it up.
 
 ## Features
 
@@ -25,6 +25,13 @@ Available for **Windows**, **macOS** and **Linux**. Only the CLIs installed on y
 | Windows 10 (1903+) / 11 | [`windows/`](windows/) | C# WinForms, built-in .NET Framework 4.8 | ✅ Tested |
 | macOS 12+ | [`macos/`](macos/) | Swift + SwiftUI | ⚠️ Not tested on a Mac |
 | Linux (GTK desktop) | [`linux/`](linux/) | Python 3 + GTK AppIndicator | ⚠️ GUI not tested |
+
+### Accounts in v5.0 (Windows only for now)
+
+- The **Web accounts** submenu lets you monitor several accounts each for Claude, ChatGPT and Gemini. Copy the sign-in URL, approve access in any browser where you're already signed in, then paste the code or localhost address back into the app. Claude and ChatGPT use their official CLI sign-in flows. Gemini uses Google sign-in.
+- The **CLI apps** submenu groups the existing `claude-cli`, `codex-cli` and `agy-cli` cards.
+- The **Manage accounts** window lets you reorder accounts by dragging and dropping or using the up/down buttons. Untick an account to make it inactive before deleting it.
+- **Gemini / Google:** Users have reported Google account suspensions after using third-party quota readers. Use a non-critical account.
 
 ## Install
 
@@ -104,11 +111,11 @@ The key is stored on your computer (Windows: encrypted with DPAPI; macOS: Keycha
 
 ## Privacy
 
-Usage Monitor only **reads** the sign-in tokens saved by each CLI and asks the same servers the CLIs use. Tokens are never changed, refreshed or sent anywhere else. A router API key is sent only to that router. There is no telemetry.
+For existing CLI cards, Usage Monitor **reads** the sign-in tokens saved by each CLI and asks the same servers the CLIs use. Those tokens are never changed, refreshed or sent anywhere else. A router API key is sent only to that router. There is no telemetry.
 
 The usage endpoints are not officially documented, and requests identify as the official CLI (`claude-cli`, `agy`), so this may stop working at any time. Use at your own risk.
 
-If a token has expired, run `claude`, `codex` or `agy` once and the app recovers on its own.
+If a CLI card's token has expired, run `claude`, `codex` or `agy` once and the app recovers on its own.
 
 ## Donations
 

@@ -70,17 +70,17 @@ namespace UsageMonitor
         {
             new ProviderDef
             {
-                Id = "claude", Title = "Claude", MenuTitle = "Claude (claude-cli)", Short = "Claude",
+                Id = "claude", Title = "Claude", MenuTitle = "claude-cli", Short = "Claude",
                 Accent = Fetcher.ClaudeColor, Fetch = Fetcher.FetchClaude, Installed = Fetcher.ClaudeInstalled
             },
             new ProviderDef
             {
-                Id = "codex", Title = "ChatGPT", MenuTitle = "ChatGPT (Codex)", Short = "GPT",
+                Id = "codex", Title = "ChatGPT", MenuTitle = "codex-cli", Short = "GPT",
                 Accent = Fetcher.GptColor, Fetch = Fetcher.FetchCodex, Installed = Fetcher.CodexInstalled
             },
             new ProviderDef
             {
-                Id = "antigravity", Title = "Antigravity", MenuTitle = "Antigravity (agy)", Short = "AG",
+                Id = "antigravity", Title = "Antigravity", MenuTitle = "agy-cli", Short = "AG",
                 Accent = Fetcher.AntigravityColor, Fetch = Fetcher.FetchAntigravity, Installed = Fetcher.AntigravityInstalled
             },
             new ProviderDef
@@ -96,7 +96,11 @@ namespace UsageMonitor
         {
             var list = new List<ProviderDef>();
             foreach (var d in All) if (d.Installed()) list.Add(d);
-            return list.Count > 0 ? list : new List<ProviderDef>(All);
+            if (AccountStore.Current != null)
+                foreach (var account in AccountStore.Current.Accounts) list.Add(account.Provider);
+            if (list.Count == 0)
+                foreach (var d in All) if (d.Id != "router") list.Add(d);
+            return list;
         }
     }
 }

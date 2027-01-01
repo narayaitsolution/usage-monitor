@@ -8,6 +8,8 @@ namespace UsageMonitor
     {
         static bool? cached;
 
+        internal static void UseEnglishForOfflineTest() { cached = false; }
+
         /// The saved choice: "", "id" or "en".
         public static string Choice
         {

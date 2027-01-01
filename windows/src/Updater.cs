@@ -15,7 +15,7 @@ namespace UsageMonitor
     {
         public const string Name = "Usage Monitor";
         /// Major.Minor: Major naik untuk fitur baru, Minor untuk perubahan pada fitur yang ada.
-        public const string Version = "4.0";
+        public const string Version = "5.0";
         public const string Repo = "narayaitsolution/usage-monitor";
         public const string RepoUrl = "https://github.com/" + Repo;
         public const string UserAgent = "UsageMonitor/" + Version;
@@ -44,14 +44,22 @@ namespace UsageMonitor
             catch { return null; }
         }
 
+        internal static string Read(string name)
+        {
+            using (var k = Registry.CurrentUser.OpenSubKey(Key))
+                return k == null ? null : (string)k.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+        }
+
         public static void Set(string name, string value)
         {
-            try
-            {
-                using (var k = Registry.CurrentUser.CreateSubKey(Key))
-                    k.SetValue(name, value);
-            }
+            try { Write(name, value); }
             catch { }
+        }
+
+        internal static void Write(string name, string value)
+        {
+            using (var k = Registry.CurrentUser.CreateSubKey(Key))
+                k.SetValue(name, value);
         }
 
         public static string SkippedVersion

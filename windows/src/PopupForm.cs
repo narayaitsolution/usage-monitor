@@ -41,6 +41,7 @@ namespace UsageMonitor
         int hover;   // 0 none, 1 refresh, 2 info, 3 settings, 4 donors, 5 reset balance bar
         readonly ToolTip tip = new ToolTip();
         int hiddenAt;
+        int cardContentHeight, cardOffset;
         float s = 1f;
         readonly System.Windows.Forms.Timer tick;
 
@@ -95,26 +96,52 @@ namespace UsageMonitor
                 statuses.Add(st);
                 cards += CardH(st);
             }
-            int h = Sc(HeaderH + cards + CardGap * Math.Max(0, defs.Count - 1) + FooterH);
+            cardContentHeight = Sc(cards + CardGap * Math.Max(0, defs.Count - 1));
+            Rectangle area = Visible ? Screen.FromControl(this).WorkingArea : Screen.FromPoint(Cursor.Position).WorkingArea;
+            ResizeToArea(area);
+            Invalidate();
+        }
+
+        Rectangle CardArea()
+        {
+            return new Rectangle(1, Sc(HeaderH), Width - 2, Math.Max(0, Height - Sc(HeaderH) - Sc(FooterH)));
+        }
+
+        void ResizeToArea(Rectangle area)
+        {
+            int h = Math.Min(cardContentHeight + Sc(HeaderH) + Sc(FooterH), Math.Max(1, area.Height - 2 * Sc(10)));
             if (Height != h)
             {
                 int bottom = Bottom;
                 Height = h;
-                if (Visible) Top = bottom - h; // keep anchored to taskbar
+                if (Visible) Top = Math.Max(area.Top, Math.Min(bottom - h, area.Bottom - h));
             }
-            Invalidate();
+            cardOffset = Math.Min(cardOffset, Math.Max(0, cardContentHeight - CardArea().Height));
+            resetRect = RectangleF.Empty;
         }
 
         public void ShowNearTray()
         {
             Point c = Cursor.Position;
             Rectangle wa = Screen.FromPoint(c).WorkingArea;
+            ResizeToArea(wa);
             int m = Sc(10);
             int x = Math.Min(Math.Max(c.X - Width / 2, wa.Left + m), wa.Right - Width - m);
             int y = (c.Y > wa.Top + wa.Height / 2) ? wa.Bottom - Height - m : wa.Top + m;
             Location = new Point(x, y);
             Show();
             Activate();
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            var area = CardArea();
+            int offset = Math.Max(0, cardContentHeight - area.Height);
+            cardOffset = Math.Max(0, Math.Min(offset, cardOffset - Sc(60) * e.Delta / SystemInformation.MouseWheelScrollDelta));
+            resetRect = RectangleF.Empty;
+            OnMouseMove(e);
+            Invalidate(area);
         }
 
         static int CardH(ProviderStatus p)
@@ -254,18 +281,23 @@ namespace UsageMonitor
                 DrawHeaderButtons(g);
 
                 resetRect = RectangleF.Empty;
-                float y = F(HeaderH);
+                Rectangle cardArea = CardArea();
+                var graphicsState = g.Save();
+                g.SetClip(cardArea, CombineMode.Intersect);
+                float y = F(HeaderH) - cardOffset;
                 for (int i = 0; i < defs.Count; i++)
                 {
                     if (i > 0) y += F(CardGap);
                     y = DrawCard(g, statuses[i], defs[i].Title, defs[i].Accent, y);
                 }
+                g.Restore(graphicsState);
+                resetRect = RectangleF.Intersect(resetRect, cardArea);
 
                 string foot = updated.HasValue
                     ? L.T("Diperbarui ", "Updated ") + updated.Value.ToString("HH:mm") + L.T("  ·  tiap 5 menit", "  ·  every 5 minutes")
                     : L.T("Belum ada data", "No data yet");
                 using (var tiny = new Font("Segoe UI", F(10.5f), GraphicsUnit.Pixel))
-                    g.DrawString(foot, tiny, muted, F(Pad), y + F(5));
+                    g.DrawString(foot, tiny, muted, F(Pad), cardArea.Bottom + F(5));
             }
         }
 

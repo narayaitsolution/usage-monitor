@@ -47,7 +47,12 @@ namespace UsageMonitor
             Settings.Set("RouterKey", Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(key), null, DataProtectionScope.CurrentUser)));
         }
 
-        public static void Clear() { Settings.Set("RouterUrl", ""); Settings.Set("RouterKey", ""); Settings.Set("RouterResetAt", ""); }
+        public static void Clear()
+        {
+            Settings.Write("RouterKey", "");
+            Settings.Write("RouterUrl", "");
+            Settings.Write("RouterResetAt", "");
+        }
 
         /// "https://kenari.id/v1/" -> "https://kenari.id". Null when not usable.
         /// Plain http is only accepted for this computer, so the key never crosses a network unencrypted.
